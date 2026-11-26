@@ -79,3 +79,22 @@ func (q *Queries) ListAltInvestmentEarnings(ctx context.Context, arg ListAltInve
 	}
 	return items, nil
 }
+
+const softDeleteAltInvestmentEarning = `-- name: SoftDeleteAltInvestmentEarning :execrows
+UPDATE alt_investment_earnings
+SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+`
+
+type SoftDeleteAltInvestmentEarningParams struct {
+	ID     string `json:"id"`
+	UserID string `json:"userId"`
+}
+
+func (q *Queries) SoftDeleteAltInvestmentEarning(ctx context.Context, arg SoftDeleteAltInvestmentEarningParams) (int64, error) {
+	result, err := q.db.Exec(ctx, softDeleteAltInvestmentEarning, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

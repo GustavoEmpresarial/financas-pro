@@ -40,6 +40,7 @@ type AltInvestment struct {
 	Notes          *string     `json:"notes"`
 	LogoUrl        *string     `json:"logoUrl"`
 	IsActive       bool        `json:"isActive"`
+	Currency       string      `json:"currency"`
 	DeletedAt      *time.Time  `json:"deletedAt"`
 	CreatedAt      time.Time   `json:"createdAt"`
 	UpdatedAt      time.Time   `json:"updatedAt"`

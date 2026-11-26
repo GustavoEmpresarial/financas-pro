@@ -10,7 +10,7 @@ import (
 )
 
 const getAltInvestment = `-- name: GetAltInvestment :one
-SELECT id, user_id, name, type, invested_amount, current_value, purchase_date, maturity_date, expected_return, risk_level, platform, notes, logo_url, is_active, deleted_at, created_at, updated_at FROM alt_investments
+SELECT id, user_id, name, type, invested_amount, current_value, purchase_date, maturity_date, expected_return, risk_level, platform, notes, logo_url, is_active, currency, deleted_at, created_at, updated_at FROM alt_investments
 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
 `
 
@@ -37,6 +37,7 @@ func (q *Queries) GetAltInvestment(ctx context.Context, arg GetAltInvestmentPara
 		&i.Notes,
 		&i.LogoUrl,
 		&i.IsActive,
+		&i.Currency,
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -46,7 +47,7 @@ func (q *Queries) GetAltInvestment(ctx context.Context, arg GetAltInvestmentPara
 
 const listAltInvestments = `-- name: ListAltInvestments :many
 
-SELECT id, user_id, name, type, invested_amount, current_value, purchase_date, maturity_date, expected_return, risk_level, platform, notes, logo_url, is_active, deleted_at, created_at, updated_at FROM alt_investments
+SELECT id, user_id, name, type, invested_amount, current_value, purchase_date, maturity_date, expected_return, risk_level, platform, notes, logo_url, is_active, currency, deleted_at, created_at, updated_at FROM alt_investments
 WHERE user_id = $1 AND deleted_at IS NULL
 ORDER BY created_at DESC
 `
@@ -77,6 +78,7 @@ func (q *Queries) ListAltInvestments(ctx context.Context, userID string) ([]AltI
 			&i.Notes,
 			&i.LogoUrl,
 			&i.IsActive,
+			&i.Currency,
 			&i.DeletedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,

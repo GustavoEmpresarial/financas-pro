@@ -414,12 +414,15 @@ CREATE TABLE alt_investments (
     notes           text,
     logo_url        text,
     is_active       boolean NOT NULL DEFAULT true,
+    -- BRL / USD / CRYPTO — a tela de invest. alternativos escolhe a moeda.
+    currency        text NOT NULL DEFAULT 'BRL',
     deleted_at      timestamp(3),
     created_at      timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at      timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT alt_investments_invested_check CHECK (invested_amount >= 0),
     CONSTRAINT alt_investments_current_check  CHECK (current_value >= 0),
+    CONSTRAINT alt_investments_currency_check CHECK (currency IN ('BRL', 'USD', 'CRYPTO')),
     -- Vencimento nao pode ser anterior a compra.
     CONSTRAINT alt_investments_dates_check    CHECK (
         purchase_date IS NULL OR maturity_date IS NULL OR maturity_date >= purchase_date

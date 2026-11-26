@@ -61,3 +61,39 @@ func (c *EarningsController) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	responses.Data(w, item)
 }
+
+func (c *EarningsController) Update(w http.ResponseWriter, r *http.Request) {
+	id, err := sharedhttp.PathID(r, "earningId")
+	if err != nil {
+		responses.Error(w, r, c.log, err)
+		return
+	}
+	var body crud.Body
+	if err := sharedhttp.Decode(r, &body); err != nil {
+		responses.Error(w, r, c.log, err)
+		return
+	}
+	if err := validation.UpdateEarning(&body); err != nil {
+		responses.Error(w, r, c.log, err)
+		return
+	}
+	item, err := c.repo.Update(r.Context(), id, middleware.UserID(r.Context()), body)
+	if err != nil {
+		responses.Error(w, r, c.log, err)
+		return
+	}
+	responses.Data(w, item)
+}
+
+func (c *EarningsController) Delete(w http.ResponseWriter, r *http.Request) {
+	id, err := sharedhttp.PathID(r, "earningId")
+	if err != nil {
+		responses.Error(w, r, c.log, err)
+		return
+	}
+	if err := c.repo.Delete(r.Context(), id, middleware.UserID(r.Context())); err != nil {
+		responses.Error(w, r, c.log, err)
+		return
+	}
+	responses.Data(w, map[string]bool{"ok": true})
+}

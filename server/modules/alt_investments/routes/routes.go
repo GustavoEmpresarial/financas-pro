@@ -17,6 +17,11 @@ func Mount(
 	r.Route("/alt-investments", func(sub chi.Router) {
 		sub.Get("/", base.List)
 		sub.Post("/", base.Create)
+
+		// Rotas literais antes de /{id} para nao capturar "earnings" como UUID.
+		sub.Put("/earnings/{earningId}", earnings.Update)
+		sub.Delete("/earnings/{earningId}", earnings.Delete)
+
 		sub.Put("/{id}", base.Update)
 		sub.Delete("/{id}", base.Delete)
 

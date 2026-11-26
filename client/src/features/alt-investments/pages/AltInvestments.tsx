@@ -1,6 +1,6 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { resolveAssetUrl } from "@/shared/services/api";
-import { format, differenceInDays, addDays, parseISO } from "date-fns";
+import { format, differenceInDays, addDays } from "date-fns";
 import {
   Plus, Trash2, ImagePlus, Gamepad2, DollarSign, CalendarClock,
   TrendingUp, Clock, Pencil, AlertTriangle, X, Check,
@@ -22,18 +22,95 @@ import { Progress } from "@/shared/components/ui/progress";
 import { useAltInvestments, AltInvestment, AltEarning } from "@/features/alt-investments/hooks/useAltInvestments";
 import { toast } from "sonner";
 
-const CURRENCIES: Record<string, { label: string; symbol: string }> = {
-  BRL: { label: "Real (R$)", symbol: "R$" },
-  USD: { label: "Dólar ($)", symbol: "$" },
-  CRYPTO: { label: "Crypto / Token", symbol: "⟠" },
+const CURRENCIES: Record<string, { label: string; symbol: string; short: string }> = {
+  BRL: { label: "Real (R$)", symbol: "R$", short: "real" },
+  USD: { label: "Dólar ($)", symbol: "$", short: "dólar" },
+  CRYPTO: { label: "Crypto / Token", symbol: "⟠", short: "crypto" },
 };
+
+/** Aceita "1,5" / "1.5" / "10" — evita parseFloat("1,5") === 1. */
+function parseAmount(raw: string | null | undefined): number {
+  if (raw == null || raw === "") return NaN;
+  const n = parseFloat(String(raw).trim().replace(/\s/g, "").replace(",", "."));
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/** Valor com símbolo da moeda. CRYPTO nao usa mascara de centavos (digitar 1 = 1 token). */
+function AmountField({
+  currencyCode,
+  name,
+  value,
+  onValueChange,
+  required,
+  className,
+}: {
+  currencyCode: string;
+  name?: string;
+  value?: string;
+  onValueChange?: (v: string) => void;
+  required?: boolean;
+  className?: string;
+}) {
+  const cur = CURRENCIES[currencyCode] || CURRENCIES.BRL;
+  const isCrypto = currencyCode === "CRYPTO";
+  const [cryptoText, setCryptoText] = useState(value ?? "");
+
+  useEffect(() => {
+    if (isCrypto && value !== undefined) setCryptoText(value);
+  }, [isCrypto, value]);
+
+  if (isCrypto) {
+    const controlled = value !== undefined;
+    const display = controlled ? (value ?? "") : cryptoText;
+    const numeric = parseAmount(display);
+    return (
+      <div className="relative">
+        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground">
+          {cur.symbol}
+        </span>
+        <Input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          required={required}
+          placeholder="0"
+          className={`pl-9 ${className || ""}`}
+          value={display}
+          onChange={(e) => {
+            const next = e.target.value.replace(/[^\d.,]/g, "");
+            if (controlled) onValueChange?.(next);
+            else setCryptoText(next);
+          }}
+        />
+        {!controlled && name && (
+          <input type="hidden" name={name} value={Number.isFinite(numeric) ? numeric : ""} />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground">
+        {cur.symbol}
+      </span>
+      <CurrencyInput
+        name={name}
+        value={value}
+        onValueChange={onValueChange}
+        required={required}
+        placeholder="0,00"
+        className={`pl-9 ${className || ""}`}
+      />
+    </div>
+  );
+}
 
 /**
  * Formats a date string (YYYY-MM-DD) for display without timezone conversion.
  * Uses parseISO + manual formatting to avoid UTC offset issues.
  */
 function formatDateSafe(dateStr: string): string {
-  // Parse the date parts directly to avoid timezone shifts
   const [year, month, day] = dateStr.split("-").map(Number);
   return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
 }
@@ -43,9 +120,7 @@ function DateWarning({ dateStr }: { dateStr: string }) {
   const today = new Date();
   const inputDate = new Date(year, month - 1, day);
 
-  // Warn if date is in the future
   const isFuture = inputDate > today;
-  // Warn if date is more than 365 days ago
   const diffDays = differenceInDays(today, inputDate);
   const isTooOld = diffDays > 365;
 
@@ -63,30 +138,53 @@ function DateWarning({ dateStr }: { dateStr: string }) {
 
 function EditEarningRow({
   earning,
-  currencySymbol,
+  currencyCode,
   onSave,
   onCancel,
 }: {
   earning: AltEarning;
-  currencySymbol: string;
-  onSave: (id: string, amount: number, date: string, notes: string | null) => void;
+  currencyCode: string;
+  onSave: (id: string, amount: number, date: string, notes: string | null) => Promise<void> | void;
   onCancel: () => void;
 }) {
   const [amount, setAmount] = useState(String(earning.amount));
   const [date, setDate] = useState(earning.date);
   const [notes, setNotes] = useState(earning.notes || "");
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
+    const parsed = parseAmount(amount);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      toast.error("Informe um valor maior que zero");
+      return;
+    }
+    if (!date) {
+      toast.error("Informe a data");
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSave(earning.id, parsed, date, notes || null);
+    } catch {
+      // toast via mutation onError
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-2 px-3 py-2 bg-muted/50">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <CurrencyInput value={amount} onValueChange={setAmount} className="h-7 text-xs" />
+        <AmountField currencyCode={currencyCode} value={amount} onValueChange={setAmount} className="h-7 text-xs" />
         <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-7 text-xs" />
         <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notas" className="h-7 text-xs" />
       </div>
       {date && <DateWarning dateStr={date} />}
       <div className="flex gap-1 justify-end">
-        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={onCancel}><X className="h-3 w-3" /></Button>
-        <Button variant="ghost" size="icon" className="h-6 w-6 text-primary" onClick={() => onSave(earning.id, parseFloat(amount), date, notes || null)}>
+        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={onCancel} disabled={saving}>
+          <X className="h-3 w-3" />
+        </Button>
+        <Button variant="ghost" size="icon" className="h-6 w-6 text-primary" onClick={handleSave} disabled={saving}>
           <Check className="h-3 w-3" />
         </Button>
       </div>
@@ -100,18 +198,32 @@ function EditInvestmentDialog({
   onUploadLogo,
 }: {
   inv: AltInvestment;
-  onSave: (updates: Partial<AltInvestment> & { id: string }) => void;
+  onSave: (updates: Partial<AltInvestment> & { id: string }) => Promise<unknown>;
   onUploadLogo: (file: File) => Promise<string>;
 }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(inv.name);
   const [description, setDescription] = useState(inv.notes || "");
-  const [currency, setCurrency] = useState(inv.currency);
+  const currency = inv.currency || "BRL";
   const [investedAmount, setInvestedAmount] = useState(String(inv.investedAmount));
-  const [expirationDate, setExpirationDate] = useState(inv.expirationDate || "");
+  const [expirationDate, setExpirationDate] = useState(inv.maturityDate || "");
   const [logoFile, setLogoFile] = useState<File | null>(null);
-  const [logoPreview, setLogoPreview] = useState<string | null>(inv.logoUrl);
+  const [logoPreview, setLogoPreview] = useState<string | null>(inv.logoUrl || null);
   const [saving, setSaving] = useState(false);
+
+  // Dialog fica montado no card — seed so na subida de `open` (refetch nao apaga edicao em curso).
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      setName(inv.name);
+      setDescription(inv.notes || "");
+      setInvestedAmount(String(inv.investedAmount));
+      setExpirationDate(inv.maturityDate || "");
+      setLogoFile(null);
+      setLogoPreview(inv.logoUrl || null);
+    }
+    wasOpen.current = open;
+  }, [open, inv]);
 
   const handleLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -123,24 +235,38 @@ function EditInvestmentDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const amount = parseAmount(investedAmount);
+    if (!name.trim()) {
+      toast.error("Informe o nome");
+      return;
+    }
+    if (!Number.isFinite(amount) || amount < 0) {
+      toast.error("Informe um valor investido válido");
+      return;
+    }
     setSaving(true);
     try {
       let logoUrl = inv.logoUrl;
       if (logoFile) {
-        logoUrl = await onUploadLogo(logoFile);
+        try {
+          logoUrl = await onUploadLogo(logoFile);
+        } catch {
+          toast.error("Falha ao enviar a logo");
+          return;
+        }
       }
-      onSave({
+      // Moeda nao vai no patch — trocar BRL↔USD sem conversao corrompe totais/ganhos.
+      await onSave({
         id: inv.id,
         name: name.trim(),
         notes: description.trim() || null,
-        currency,
-        investedAmount: parseFloat(investedAmount),
-        expirationDate: expirationDate || null,
+        investedAmount: amount,
+        maturityDate: expirationDate || null,
         logoUrl,
-      });
+      } as Partial<AltInvestment> & { id: string });
       setOpen(false);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch {
+      // erro de API ja toasta via onError da mutation
     } finally {
       setSaving(false);
     }
@@ -159,7 +285,11 @@ function EditInvestmentDialog({
           <div className="flex items-center gap-4">
             <label className="flex h-16 w-16 cursor-pointer items-center justify-center rounded-xl border-2 border-dashed border-border hover:border-primary transition-colors overflow-hidden">
               {logoPreview ? (
-                <img src={logoPreview} alt="Logo" className="h-full w-full object-cover" />
+                <img
+                  src={logoPreview.startsWith("blob:") ? logoPreview : resolveAssetUrl(logoPreview)}
+                  alt="Logo"
+                  className="h-full w-full object-cover"
+                />
               ) : (
                 <ImagePlus className="h-6 w-6 text-muted-foreground" />
               )}
@@ -176,19 +306,13 @@ function EditInvestmentDialog({
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label>Moeda *</Label>
-              <Select value={currency} onValueChange={setCurrency}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {Object.entries(CURRENCIES).map(([k, v]) => (
-                    <SelectItem key={k} value={k}>{v.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Label>Moeda</Label>
+              <Input value={CURRENCIES[currency]?.label || currency} disabled readOnly />
+              <p className="text-xs text-muted-foreground">Definida na criação — não pode ser alterada.</p>
             </div>
             <div className="space-y-2">
-              <Label>Valor Investido *</Label>
-              <CurrencyInput value={investedAmount} onValueChange={setInvestedAmount} required />
+              <Label>Valor Investido ({CURRENCIES[currency]?.symbol || "R$"}) *</Label>
+              <AmountField currencyCode={currency} value={investedAmount} onValueChange={setInvestedAmount} required />
             </div>
           </div>
           <div className="space-y-2">
@@ -216,10 +340,10 @@ function InvestmentCard({
 }: {
   inv: AltInvestment;
   invEarnings: AltEarning[];
-  onAddEarning: (investmentId: string, amount: number, date: string, notes: string) => void;
-  onUpdateEarning: (id: string, amount: number, date: string, notes: string | null) => void;
+  onAddEarning: (investmentId: string, amount: number, date: string, notes: string) => Promise<unknown>;
+  onUpdateEarning: (id: string, amount: number, date: string, notes: string | null) => Promise<unknown>;
   onDeleteEarning: (id: string) => void;
-  onUpdateInvestment: (updates: Partial<AltInvestment> & { id: string }) => void;
+  onUpdateInvestment: (updates: Partial<AltInvestment> & { id: string }) => Promise<unknown>;
   onDelete: (id: string) => void;
   onUploadLogo: (file: File) => Promise<string>;
 }) {
@@ -229,7 +353,9 @@ function InvestmentCard({
   const [deleteEarningId, setDeleteEarningId] = useState<string | null>(null);
   const [editingEarningId, setEditingEarningId] = useState<string | null>(null);
   const [earningDate, setEarningDate] = useState(format(new Date(), "yyyy-MM-dd"));
-  const cur = CURRENCIES[inv.currency] || CURRENCIES.BRL;
+  const [earningSaving, setEarningSaving] = useState(false);
+  const currencyCode = inv.currency || "BRL";
+  const cur = CURRENCIES[currencyCode] || CURRENCIES.BRL;
 
   const totalEarned = invEarnings.reduce((s, e) => s + e.amount, 0);
   const paybackPct = inv.investedAmount > 0 ? Math.min((totalEarned / inv.investedAmount) * 100, 100) : 0;
@@ -240,8 +366,8 @@ function InvestmentCard({
   const daysToPayback = avgDaily > 0 && remaining > 0 ? Math.ceil(remaining / avgDaily) : null;
   const paybackDate = daysToPayback ? addDays(new Date(), daysToPayback) : null;
 
-  const hasExpiration = !!inv.expirationDate;
-  const daysUntilExpiry = hasExpiration ? differenceInDays(new Date(inv.expirationDate! + "T12:00:00"), new Date()) : null;
+  const hasExpiration = !!inv.maturityDate;
+  const daysUntilExpiry = hasExpiration ? differenceInDays(new Date(inv.maturityDate! + "T12:00:00"), new Date()) : null;
   const projectedEarningsAtExpiry = hasExpiration && avgDaily > 0 && daysUntilExpiry !== null && daysUntilExpiry > 0
     ? totalEarned + avgDaily * daysUntilExpiry
     : null;
@@ -249,17 +375,29 @@ function InvestmentCard({
 
   const formatVal = (v: number) => `${cur.symbol} ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
 
-  const handleEarningSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleEarningSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    const amount = parseAmount(fd.get("amount") as string);
     const dateValue = fd.get("date") as string;
-    onAddEarning(
-      inv.id,
-      parseFloat(fd.get("amount") as string),
-      dateValue,
-      (fd.get("notes") as string) || ""
-    );
-    setEarningOpen(false);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast.error("Informe um valor maior que zero");
+      return;
+    }
+    if (!dateValue) {
+      toast.error("Informe a data");
+      return;
+    }
+    setEarningSaving(true);
+    try {
+      await onAddEarning(inv.id, amount, dateValue, (fd.get("notes") as string) || "");
+      setEarningOpen(false);
+      setEarningDate(format(new Date(), "yyyy-MM-dd"));
+    } catch {
+      // toast via mutation onError
+    } finally {
+      setEarningSaving(false);
+    }
   };
 
   return (
@@ -354,8 +492,11 @@ function InvestmentCard({
                 <DialogHeader><DialogTitle>Registrar Ganho — {inv.name}</DialogTitle></DialogHeader>
                 <form onSubmit={handleEarningSubmit} className="space-y-4">
                   <div className="space-y-2">
-                    <Label>Valor ({cur.symbol})</Label>
-                    <CurrencyInput name="amount" required placeholder="0,00" />
+                    <Label>Valor em {cur.short} ({cur.symbol})</Label>
+                    <AmountField currencyCode={currencyCode} name="amount" required />
+                    <p className="text-xs text-muted-foreground">
+                      Mesma moeda do investimento — não converte para real.
+                    </p>
                   </div>
                   <div className="space-y-2">
                     <Label>Data</Label>
@@ -372,7 +513,9 @@ function InvestmentCard({
                     <Label>Observação (opcional)</Label>
                     <Input name="notes" placeholder="Ex: bônus diário" maxLength={500} />
                   </div>
-                  <Button type="submit" className="w-full">Salvar Ganho</Button>
+                  <Button type="submit" className="w-full" disabled={earningSaving}>
+                    {earningSaving ? "Salvando..." : "Salvar Ganho"}
+                  </Button>
                 </form>
               </DialogContent>
             </Dialog>
@@ -403,9 +546,9 @@ function InvestmentCard({
                     <EditEarningRow
                       key={e.id}
                       earning={e}
-                      currencySymbol={cur.symbol}
-                      onSave={(id, amount, date, notes) => {
-                        onUpdateEarning(id, amount, date, notes);
+                      currencyCode={currencyCode}
+                      onSave={async (id, amount, date, notes) => {
+                        await onUpdateEarning(id, amount, date, notes);
                         setEditingEarningId(null);
                       }}
                       onCancel={() => setEditingEarningId(null)}
@@ -434,7 +577,6 @@ function InvestmentCard({
         </CardContent>
       </Card>
 
-      {/* Delete investment confirmation */}
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -452,7 +594,6 @@ function InvestmentCard({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Delete earning confirmation */}
       <AlertDialog open={!!deleteEarningId} onOpenChange={(open) => !open && setDeleteEarningId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -476,11 +617,18 @@ function InvestmentCard({
   );
 }
 
+function formatByCurrency(v: number, currencyCode: string) {
+  const cur = CURRENCIES[currencyCode] || CURRENCIES.BRL;
+  return `${cur.symbol} ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
+}
+
 export default function AltInvestments() {
   const { investments, earnings, addInvestment, updateInvestment, deleteInvestment, addEarning, updateEarning, deleteEarning, uploadLogo } = useAltInvestments();
   const [open, setOpen] = useState(false);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  const [currency, setCurrency] = useState("BRL");
+  const [creating, setCreating] = useState(false);
 
   const earningsByInv = useMemo(() => {
     const map: Record<string, AltEarning[]> = {};
@@ -491,9 +639,19 @@ export default function AltInvestments() {
     return map;
   }, [earnings]);
 
-  const totalInvested = investments.reduce((s, i) => s + i.investedAmount, 0);
-  const totalEarned = earnings.reduce((s, e) => s + e.amount, 0);
-  const totalProfit = totalEarned - totalInvested;
+  // Totais por moeda — nao somar USD com BRL no mesmo card.
+  const totalsByCurrency = useMemo(() => {
+    const map: Record<string, { invested: number; earned: number }> = {};
+    investments.forEach((i) => {
+      const code = i.currency || "BRL";
+      if (!map[code]) map[code] = { invested: 0, earned: 0 };
+      map[code].invested += i.investedAmount;
+      map[code].earned += (earningsByInv[i.id] || []).reduce((s, e) => s + e.amount, 0);
+    });
+    return map;
+  }, [investments, earningsByInv]);
+
+  const summaryCurrencies = Object.keys(totalsByCurrency);
 
   const handleLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -506,29 +664,39 @@ export default function AltInvestments() {
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    let logo_url: string | null = null;
-    if (logoFile) {
-      logo_url = await uploadLogo(logoFile);
+    const amount = parseAmount(fd.get("invested_amount") as string);
+    if (!Number.isFinite(amount) || amount < 0) {
+      toast.error("Informe um valor investido válido");
+      return;
     }
-    await addInvestment.mutateAsync({
-      name: fd.get("name") as string,
-      notes: (fd.get("description") as string) || null,
-      logoUrl: logo_url,
-      currency: fd.get("currency") as string,
-      investedAmount: parseFloat(fd.get("invested_amount") as string),
-      expirationDate: (fd.get("expiration_date") as string) || null,
-    });
-    setOpen(false);
-    setLogoFile(null);
-    setLogoPreview(null);
-  };
-
-  const handleAddEarning = (investmentId: string, amount: number, date: string, notes: string) => {
-    addEarning.mutate({ investmentId, amount, date, notes: notes || null });
-  };
-
-  const handleUpdateEarning = (id: string, amount: number, date: string, notes: string | null) => {
-    updateEarning.mutate({ id, amount, date, notes });
+    setCreating(true);
+    try {
+      let logoUrl: string | null = null;
+      if (logoFile) {
+        try {
+          logoUrl = await uploadLogo(logoFile);
+        } catch {
+          toast.error("Falha ao enviar a logo");
+          return;
+        }
+      }
+      await addInvestment.mutateAsync({
+        name: fd.get("name") as string,
+        notes: (fd.get("description") as string) || null,
+        logoUrl,
+        currency,
+        investedAmount: amount,
+        maturityDate: (fd.get("expiration_date") as string) || null,
+      } as Partial<AltInvestment>);
+      setOpen(false);
+      setLogoFile(null);
+      setLogoPreview(null);
+      setCurrency("BRL");
+    } catch {
+      // erro de API ja toasta via onError da mutation
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
@@ -566,7 +734,7 @@ export default function AltInvestments() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label>Moeda *</Label>
-                  <Select name="currency" required defaultValue="BRL">
+                  <Select value={currency} onValueChange={setCurrency} required>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       {Object.entries(CURRENCIES).map(([k, v]) => (
@@ -576,15 +744,17 @@ export default function AltInvestments() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label>Valor Investido *</Label>
-                  <CurrencyInput name="invested_amount" required placeholder="0,00" />
+                  <Label>Valor Investido ({CURRENCIES[currency]?.symbol || "R$"}) *</Label>
+                  <AmountField currencyCode={currency} name="invested_amount" required />
                 </div>
               </div>
               <div className="space-y-2">
                 <Label>Data de Expiração (opcional)</Label>
                 <Input name="expiration_date" type="date" />
               </div>
-              <Button type="submit" className="w-full" disabled={addInvestment.isPending}>Salvar</Button>
+              <Button type="submit" className="w-full" disabled={creating || addInvestment.isPending}>
+                {creating ? "Salvando..." : "Salvar"}
+              </Button>
             </form>
           </DialogContent>
         </Dialog>
@@ -593,18 +763,47 @@ export default function AltInvestments() {
       <div className="grid gap-4 sm:grid-cols-3">
         <Card className="glass-card">
           <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Total Investido</CardTitle></CardHeader>
-          <CardContent><p className="text-2xl font-bold">R$ {totalInvested.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p></CardContent>
+          <CardContent className="space-y-1">
+            {summaryCurrencies.length === 0 ? (
+              <p className="text-2xl font-bold">{formatByCurrency(0, "BRL")}</p>
+            ) : (
+              summaryCurrencies.map((code) => (
+                <p key={code} className={summaryCurrencies.length > 1 ? "text-lg font-bold" : "text-2xl font-bold"}>
+                  {formatByCurrency(totalsByCurrency[code].invested, code)}
+                </p>
+              ))
+            )}
+          </CardContent>
         </Card>
         <Card className="glass-card">
           <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Total Ganho</CardTitle></CardHeader>
-          <CardContent><p className="text-2xl font-bold text-income">R$ {totalEarned.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p></CardContent>
+          <CardContent className="space-y-1">
+            {summaryCurrencies.length === 0 ? (
+              <p className="text-2xl font-bold text-income">{formatByCurrency(0, "BRL")}</p>
+            ) : (
+              summaryCurrencies.map((code) => (
+                <p key={code} className={`text-income ${summaryCurrencies.length > 1 ? "text-lg font-bold" : "text-2xl font-bold"}`}>
+                  {formatByCurrency(totalsByCurrency[code].earned, code)}
+                </p>
+              ))
+            )}
+          </CardContent>
         </Card>
         <Card className="glass-card">
           <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Lucro / Prejuízo</CardTitle></CardHeader>
-          <CardContent>
-            <p className={`text-2xl font-bold ${totalProfit >= 0 ? "text-income" : "text-expense"}`}>
-              {totalProfit >= 0 ? "+" : ""}R$ {totalProfit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-            </p>
+          <CardContent className="space-y-1">
+            {summaryCurrencies.length === 0 ? (
+              <p className="text-2xl font-bold">{formatByCurrency(0, "BRL")}</p>
+            ) : (
+              summaryCurrencies.map((code) => {
+                const profit = totalsByCurrency[code].earned - totalsByCurrency[code].invested;
+                return (
+                  <p key={code} className={`${profit >= 0 ? "text-income" : "text-expense"} ${summaryCurrencies.length > 1 ? "text-lg font-bold" : "text-2xl font-bold"}`}>
+                    {profit >= 0 ? "+" : ""}{formatByCurrency(profit, code)}
+                  </p>
+                );
+              })
+            )}
           </CardContent>
         </Card>
       </div>
@@ -622,10 +821,14 @@ export default function AltInvestments() {
               key={inv.id}
               inv={inv}
               invEarnings={earningsByInv[inv.id] || []}
-              onAddEarning={handleAddEarning}
-              onUpdateEarning={handleUpdateEarning}
+              onAddEarning={(investmentId, amount, date, notes) =>
+                addEarning.mutateAsync({ investmentId, amount, date, notes: notes || null })
+              }
+              onUpdateEarning={(id, amount, date, notes) =>
+                updateEarning.mutateAsync({ id, amount, date, notes })
+              }
               onDeleteEarning={(id) => deleteEarning.mutate(id)}
-              onUpdateInvestment={(updates) => updateInvestment.mutate(updates)}
+              onUpdateInvestment={(updates) => updateInvestment.mutateAsync(updates)}
               onDelete={(id) => deleteInvestment.mutate(id)}
               onUploadLogo={uploadLogo}
             />

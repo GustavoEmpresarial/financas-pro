@@ -38,13 +38,16 @@ export default function Accounts() {
   const { allData: allEarnings = [] } = useEarnings();
   const [addOpen, setAddOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [fromAccountId, setFromAccountId] = useState("");
+  const [toAccountId, setToAccountId] = useState("");
   const [editOpen, setEditOpen] = useState(false);
   const [editItem, setEditItem] = useState<FinancialAccount | null>(null);
   const [addPreview, setAddPreview] = useState<string | null>(null);
   const [editPreview, setEditPreview] = useState<string | null>(null);
 
   const formatCurrency = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-  const totalBalance = accounts.filter(a => a.isActive).reduce((s, a) => s + a.balance, 0);
+  const activeAccounts = accounts.filter((a) => a.isActive !== false);
+  const totalBalance = activeAccounts.reduce((s, a) => s + a.balance, 0);
   const getTypeLabel = (type: string) => ACCOUNT_TYPES.find(t => t.value === type)?.label || type;
   const getTypeIcon = (type: string) => ACCOUNT_TYPES.find(t => t.value === type)?.icon || Building2;
   const getTypeColor = (type: string) => ACCOUNT_TYPES.find(t => t.value === type)?.color || "#3b82f6";
@@ -115,17 +118,40 @@ export default function Accounts() {
     setEditItem(null);
   };
 
+  const resetTransferForm = () => {
+    setFromAccountId("");
+    setToAccountId("");
+  };
+
   const handleTransfer = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!fromAccountId || !toAccountId) {
+      toast.error("Selecione as contas de origem e destino");
+      return;
+    }
+    if (fromAccountId === toAccountId) {
+      toast.error("Contas de origem e destino devem ser diferentes");
+      return;
+    }
     const form = new FormData(e.currentTarget);
-    await addTransfer.mutateAsync({
-      from_account_id: form.get("from") as string,
-      to_account_id: form.get("to") as string,
-      amount: parseFloat(form.get("amount") as string),
-      description: (form.get("description") as string) || undefined,
-      date: form.get("date") as string,
-    });
-    setTransferOpen(false);
+    const amount = parseFloat(form.get("amount") as string);
+    if (!amount || amount <= 0) {
+      toast.error("Informe um valor válido");
+      return;
+    }
+    try {
+      await addTransfer.mutateAsync({
+        fromAccountId,
+        toAccountId,
+        amount,
+        description: (form.get("description") as string) || undefined,
+        date: form.get("date") as string,
+      });
+      setTransferOpen(false);
+      resetTransferForm();
+    } catch {
+      // toast ja vem do onError da mutation; dialog permanece aberto
+    }
   };
 
   const openEdit = (account: FinancialAccount) => {
@@ -142,28 +168,37 @@ export default function Accounts() {
           <p className="text-sm text-muted-foreground">Gerencie suas contas e saldos</p>
         </div>
         <div className="flex items-center gap-3">
-          <Dialog open={transferOpen} onOpenChange={setTransferOpen}>
+          <Dialog open={transferOpen} onOpenChange={(o) => { setTransferOpen(o); if (!o) resetTransferForm(); }}>
             <DialogTrigger asChild>
-              <Button size="sm" variant="outline"><ArrowRightLeft className="mr-2 h-4 w-4" />Transferir</Button>
+              <Button size="sm" variant="outline" disabled={activeAccounts.length < 2}>
+                <ArrowRightLeft className="mr-2 h-4 w-4" />Transferir
+              </Button>
             </DialogTrigger>
             <DialogContent>
-              <DialogHeader><DialogTitle>Transferência entre Contas</DialogTitle></DialogHeader>
+              <DialogHeader>
+                <DialogTitle>Transferência entre Contas</DialogTitle>
+                <DialogDescription>Mova saldo de uma conta para outra sem registrar como despesa ou receita.</DialogDescription>
+              </DialogHeader>
               <form onSubmit={handleTransfer} className="space-y-4">
                 <div className="space-y-2">
                   <Label>Conta de Origem *</Label>
-                  <Select name="from" required>
-                    <SelectTrigger><SelectValue placeholder="Selecione..." /></SelectTrigger>
+                  <Select value={fromAccountId} onValueChange={(v) => { setFromAccountId(v); if (v === toAccountId) setToAccountId(""); }} required>
+                    <SelectTrigger><SelectValue placeholder="De onde sai..." /></SelectTrigger>
                     <SelectContent>
-                      {accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({formatCurrency(a.balance)})</SelectItem>)}
+                      {activeAccounts.map(a => (
+                        <SelectItem key={a.id} value={a.id}>{a.name} ({formatCurrency(a.balance)})</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-2">
                   <Label>Conta de Destino *</Label>
-                  <Select name="to" required>
-                    <SelectTrigger><SelectValue placeholder="Selecione..." /></SelectTrigger>
+                  <Select value={toAccountId} onValueChange={setToAccountId} required disabled={!fromAccountId}>
+                    <SelectTrigger><SelectValue placeholder="Para onde vai..." /></SelectTrigger>
                     <SelectContent>
-                      {accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({formatCurrency(a.balance)})</SelectItem>)}
+                      {activeAccounts.filter(a => a.id !== fromAccountId).map(a => (
+                        <SelectItem key={a.id} value={a.id}>{a.name} ({formatCurrency(a.balance)})</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
@@ -179,7 +214,9 @@ export default function Accounts() {
                   <Label>Descrição (opcional)</Label>
                   <Input name="description" placeholder="Ex: Aporte para investimentos" />
                 </div>
-                <Button type="submit" className="w-full" disabled={addTransfer.isPending}>Transferir</Button>
+                <Button type="submit" className="w-full" disabled={addTransfer.isPending || !fromAccountId || !toAccountId}>
+                  Transferir
+                </Button>
               </form>
             </DialogContent>
           </Dialog>
@@ -317,7 +354,7 @@ export default function Accounts() {
                   <div className="flex items-center gap-3">
                     <ArrowRightLeft className="h-4 w-4 text-muted-foreground" />
                     <div>
-                      <p className="text-sm font-medium">{t.from_account?.name} → {t.to_account?.name}</p>
+                      <p className="text-sm font-medium">{t.fromAccount?.name} → {t.toAccount?.name}</p>
                       <p className="text-xs text-muted-foreground">
                         {t.description ? `${t.description} · ` : ""}{format(new Date(t.date + "T12:00:00"), "dd/MM/yyyy")}
                       </p>
