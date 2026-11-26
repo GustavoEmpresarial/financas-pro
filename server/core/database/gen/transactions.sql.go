@@ -281,7 +281,7 @@ func (q *Queries) ListTransactions(ctx context.Context, arg ListTransactionsPara
 
 const listTransactionsByIDs = `-- name: ListTransactionsByIDs :many
 SELECT id, user_id, type, title, amount, category_id, subcategory_id, description, notes, date, is_fixed, payment_method, payment_method_id, credit_card_id, account_id, status, is_recurring, recurrence_interval, paid_at, subscription_id, tags, attachments, installment_count, installment_number, installment_group, deleted_at, created_at, updated_at FROM transactions
-WHERE id = ANY($1::text[]) AND user_id = $2 AND deleted_at IS NULL
+WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL
 `
 
 type ListTransactionsByIDsParams struct {
@@ -390,7 +390,7 @@ func (q *Queries) SoftDeleteTransaction(ctx context.Context, arg SoftDeleteTrans
 const softDeleteTransactionsBulk = `-- name: SoftDeleteTransactionsBulk :execrows
 UPDATE transactions
 SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-WHERE id = ANY($1::text[]) AND user_id = $2 AND deleted_at IS NULL
+WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL
 `
 
 type SoftDeleteTransactionsBulkParams struct {

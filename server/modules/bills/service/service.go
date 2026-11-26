@@ -160,13 +160,8 @@ func (s *Service) Split(ctx context.Context, userID, id string, parcels int) err
 		return notFound(err)
 	}
 
-	// Arredonda para centavos, como o legado. A ultima parcela absorve a
-	// diferenca para a soma fechar com o valor original — o legado nao fazia
-	// isso e perdia ate alguns centavos no total.
-	each := math.Round(bill.Amount/float64(parcels)*100) / 100
-	last := math.Round((bill.Amount-each*float64(parcels-1))*100) / 100
-
-	base := installmentSuffix.ReplaceAllString(bill.Title, "")
+	each, last := splitInstallmentAmounts(bill.Amount, parcels)
+	base := stripInstallmentSuffix(bill.Title)
 	group := id
 
 	for i := 0; i < parcels; i++ {
@@ -200,6 +195,18 @@ func (s *Service) Split(ctx context.Context, userID, id string, parcels int) err
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// splitInstallmentAmounts divide o total em N parcelas em centavos; a ultima
+// absorve o resto para a soma fechar.
+func splitInstallmentAmounts(total float64, parcels int) (each, last float64) {
+	each = math.Round(total/float64(parcels)*100) / 100
+	last = math.Round((total-each*float64(parcels-1))*100) / 100
+	return each, last
+}
+
+func stripInstallmentSuffix(title string) string {
+	return installmentSuffix.ReplaceAllString(title, "")
 }
 
 func notFound(err error) error {

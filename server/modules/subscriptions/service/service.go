@@ -97,11 +97,7 @@ func (s *Service) Create(ctx context.Context, userID string, name string, amount
 }
 
 func (s *Service) Update(ctx context.Context, userID, id string, body crud.Body) error {
-	// status e is_active andam juntos: o legado sincronizava os dois no PUT, e
-	// a tela filtra por is_active.
-	if status, ok := body["status"].(string); ok {
-		body["isActive"] = status == "active"
-	}
+	syncStatusActive(body)
 
 	patch := sqlbuilder.NewPatch(body, Columns, utils.CamelToSnake)
 	query, args, err := patch.UpdateOwned(Table, id, userID)
@@ -220,6 +216,13 @@ func (s *Service) Charge(ctx context.Context, userID, id string, date *string) e
 //     estouro de dia; aqui o dia e preso ao ultimo dia do mes;
 //   - la, o dia vinha sempre da data da cobranca, entao o desvio acumulava a
 //     cada mes curto.
+// syncStatusActive mantem is_active alinhado com status no PUT parcial.
+func syncStatusActive(body crud.Body) {
+	if status, ok := body["status"].(string); ok {
+		body["isActive"] = status == "active"
+	}
+}
+
 func AdvanceDate(date dates.Date, frequency string, billingDay *int32) dates.Date {
 	day := date.Day()
 	if billingDay != nil && *billingDay >= 1 && *billingDay <= 31 {

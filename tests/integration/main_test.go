@@ -13,10 +13,12 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -164,4 +166,64 @@ func (c *client) balance(accountID string) float64 {
 		c.t.Fatal(err)
 	}
 	return b
+}
+
+// tinyPNG e um PNG 1x1 valido — suficiente para exercitar POST /api/upload.
+var tinyPNG = []byte{
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+	0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+	0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde,
+	0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54,
+	0x08, 0xd7, 0x63, 0xf8, 0xff, 0xff, 0x3f, 0x00,
+	0x05, 0xfe, 0x02, 0xfe, 0xa7, 0x35, 0x81, 0x84,
+	0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+	0xae, 0x42, 0x60, 0x82,
+}
+
+// uploadPNG manda um PNG minimo via multipart e devolve a URL publica.
+func (c *client) uploadPNG(bucket string) string {
+	c.t.Helper()
+
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	part, err := w.CreateFormFile("file", "dot.png")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if _, err := part.Write(tinyPNG); err != nil {
+		c.t.Fatal(err)
+	}
+	if bucket != "" {
+		if err := w.WriteField("bucket", bucket); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		c.t.Fatal(err)
+	}
+
+	req, err := http.NewRequest("POST", server.URL+"/api/upload", &buf)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK {
+		c.t.Fatalf("POST /api/upload: status %d — corpo: %s", res.StatusCode, raw)
+	}
+	var out struct{ URL string `json:"url"` }
+	if err := json.Unmarshal(raw, &out); err != nil || out.URL == "" {
+		c.t.Fatalf("POST /api/upload: resposta invalida: %s", raw)
+	}
+	return out.URL
 }

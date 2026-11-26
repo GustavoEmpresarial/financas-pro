@@ -63,3 +63,49 @@ func TestAdvanceDateNaoAcumulaDesvio(t *testing.T) {
 		}
 	}
 }
+
+func TestAdvanceDateBillingDayLimites(t *testing.T) {
+	cases := []struct {
+		name, date, frequency, want string
+		billingDay                  *int32
+	}{
+		{name: "billingDay 0 ignorado", date: "2026-01-15", frequency: "monthly", billingDay: day(0), want: "2026-02-15"},
+		{name: "billingDay 1", date: "2026-01-15", frequency: "monthly", billingDay: day(1), want: "2026-02-01"},
+		{name: "weekly ignora billingDay", date: "2026-01-05", frequency: "weekly", billingDay: day(31), want: "2026-01-12"},
+		{name: "quarterly com billingDay", date: "2026-01-31", frequency: "quarterly", billingDay: day(31), want: "2026-04-30"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := AdvanceDate(mustDate(t, c.date), c.frequency, c.billingDay)
+			if got.String() != c.want {
+				t.Errorf("got %q want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestSyncStatusActive(t *testing.T) {
+	cases := []struct {
+		name   string
+		body   map[string]any
+		want   any
+		hasKey bool
+	}{
+		{name: "active", body: map[string]any{"status": "active"}, want: true, hasKey: true},
+		{name: "paused", body: map[string]any{"status": "paused"}, want: false, hasKey: true},
+		{name: "sem status", body: map[string]any{"name": "Netflix"}, hasKey: false},
+		{name: "status nao string", body: map[string]any{"status": 1}, hasKey: false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			syncStatusActive(c.body)
+			got, ok := c.body["isActive"]
+			if ok != c.hasKey {
+				t.Fatalf("hasKey=%v got=%v", ok, got)
+			}
+			if c.hasKey && got != c.want {
+				t.Fatalf("isActive=%v want=%v", got, c.want)
+			}
+		})
+	}
+}

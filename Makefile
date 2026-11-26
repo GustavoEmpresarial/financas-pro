@@ -27,6 +27,9 @@ test: ## testes de unidade
 test-integration: ## sobe um Postgres descartavel e roda os testes de integracao
 	./scripts/database/test-db.sh
 
+coverage: ## unitario + integracao; falha se < 80% (exclui sqlc gen)
+	./scripts/coverage.sh
+
 lint: ## vet + formatacao
 	$(GO) vet ./...
 	@test -z "$$(gofmt -l server tests)" || (echo "gofmt pendente:"; gofmt -l server tests; exit 1)

@@ -23,13 +23,25 @@ import (
 const maxListLimit = 200
 const defaultListLimit = 50
 
+// Store e o que o service precisa do repositorio. Interface para testar
+// sem Postgres — *repository.Repository implementa.
+type Store interface {
+	Create(ctx context.Context, arg gen.CreateErrorReportParams) error
+	List(ctx context.Context, source *string, limit int32) ([]gen.ErrorReport, error)
+}
+
 type Service struct {
-	repo *repository.Repository
+	repo Store
 	log  *slog.Logger
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Service {
 	return &Service{repo: repository.New(pool), log: log}
+}
+
+// NewWithStore monta o service com um Store arbitrario (testes).
+func NewWithStore(repo Store, log *slog.Logger) *Service {
+	return &Service{repo: repo, log: log}
 }
 
 // Register pluga este service como o Reporter que core/diagnostics chama em
@@ -112,13 +124,17 @@ func (s *Service) ReportClient(ctx context.Context, userID string, req types.Cli
 }
 
 func (s *Service) List(ctx context.Context, source *string, limit int32) ([]gen.ErrorReport, error) {
+	return s.repo.List(ctx, source, clampListLimit(limit))
+}
+
+func clampListLimit(limit int32) int32 {
 	if limit <= 0 {
-		limit = defaultListLimit
+		return defaultListLimit
 	}
 	if limit > maxListLimit {
-		limit = maxListLimit
+		return maxListLimit
 	}
-	return s.repo.List(ctx, source, limit)
+	return limit
 }
 
 func nonEmpty(v, fallback string) string {

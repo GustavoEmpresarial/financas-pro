@@ -29,7 +29,7 @@ SELECT * FROM transactions WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
 -- name: ListTransactionsByIDs :many
 -- Usado antes do delete em lote, para reverter o saldo de cada conta afetada.
 SELECT * FROM transactions
-WHERE id = ANY(sqlc.arg('ids')::text[]) AND user_id = sqlc.arg('user_id') AND deleted_at IS NULL;
+WHERE id = ANY(sqlc.arg('ids')::uuid[]) AND user_id = sqlc.arg('user_id') AND deleted_at IS NULL;
 
 -- name: SoftDeleteTransaction :execrows
 UPDATE transactions
@@ -39,7 +39,7 @@ WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL;
 -- name: SoftDeleteTransactionsBulk :execrows
 UPDATE transactions
 SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-WHERE id = ANY(sqlc.arg('ids')::text[]) AND user_id = sqlc.arg('user_id') AND deleted_at IS NULL;
+WHERE id = ANY(sqlc.arg('ids')::uuid[]) AND user_id = sqlc.arg('user_id') AND deleted_at IS NULL;
 
 -- name: UpdateTransactionStatus :execrows
 -- paid_at acompanha o status: virou "paid", carimba agora; saiu de "paid",

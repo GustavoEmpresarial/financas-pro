@@ -5,20 +5,28 @@ import (
 	"context"
 	"errors"
 
+	"financaspro/server/core/database/gen"
 	httperrors "financaspro/server/core/http/errors"
-	"financaspro/server/modules/auth/repository"
 	"financaspro/server/modules/auth/types"
 	"financaspro/server/shared/crypto"
 	apperrors "financaspro/server/shared/errors"
 	"financaspro/server/shared/security"
 )
 
+// UserStore e o que o service precisa do repositorio. Interface para testar
+// Register/Login/Me sem Postgres — *repository.Repository implementa.
+type UserStore interface {
+	FindByEmail(ctx context.Context, email string) (gen.User, error)
+	FindByID(ctx context.Context, id string) (gen.User, error)
+	CreateWithProfile(ctx context.Context, email, passwordHash string, displayName *string) (gen.User, error)
+}
+
 type Service struct {
-	repo   *repository.Repository
+	repo   UserStore
 	signer *security.Signer
 }
 
-func New(repo *repository.Repository, signer *security.Signer) *Service {
+func New(repo UserStore, signer *security.Signer) *Service {
 	return &Service{repo: repo, signer: signer}
 }
 
